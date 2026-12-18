@@ -43,11 +43,14 @@ ChatGPT、Cursor、Claude の使用率をメニューバーに
 
 ## プラットフォーム
 
-- **platform**: `["mac"]`
+- **platform**: `["mac", "win"]`
 - **app-macdesc**: `macOS 11+, DMG<br>日本語,English,中文`
 - **app-macversion**: `1.1.0`
 - **app-macpkg**: `dmg`
 - **配布**: Sparkle 直接配布（DMG 公開済み: https://apps.tomippe.jp/ai-usage/）
+- **app-windesc**: `Windows 10+, Store<br>日本語,English,中文`
+- **app-winurl**: `https://apps.microsoft.com/detail/9n4c1p9hz3vv?hl=ja-JP&gl=JP&mode=direct`（Microsoft Store Web Installer を直接ダウンロード）
+- **Windows version**: `windows/version.txt`（現在 `1.0.7`）
 
 ## favicon
 

@@ -10,6 +10,8 @@
     <SolidColorBrush x:Key="ForegroundBrush" Color="#FF1A1A1A" />
     <SolidColorBrush x:Key="ContextMenuBackgroundBrush" Color="#FFF3F3F3" />
     <SolidColorBrush x:Key="ContextMenuBorderBrush" Color="#44000000" />
+    <SolidColorBrush x:Key="ContextMenuItemHoverBrush" Color="#FFE5E5E5" />
+    <SolidColorBrush x:Key="ContextMenuAccentBrush" Color="#FF0078D4" />
 
     <!-- Win11-ish shell menu: rounded card + shadow (WPF ContextMenu) -->
     <Style TargetType="{x:Type ContextMenu}">
@@ -59,7 +61,101 @@
     </Style>
 
     <Style TargetType="{x:Type MenuItem}">
-      <Setter Property="Padding" Value="10,6,14,6"/>
+      <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+      <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Padding" Value="10,6,12,6" />
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="{x:Type MenuItem}">
+            <Grid SnapsToDevicePixels="True">
+              <Border x:Name="ItemBorder" Background="Transparent" CornerRadius="4" Margin="3,1">
+                <Grid Margin="{TemplateBinding Padding}">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="22" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="16" />
+                  </Grid.ColumnDefinitions>
+                  <Grid Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <ContentPresenter x:Name="IconPresenter"
+                                      ContentSource="Icon"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center" />
+                    <Path x:Name="CheckMark"
+                          Data="M 1,5 L 5,9 L 12,1"
+                          Stroke="{DynamicResource ContextMenuAccentBrush}"
+                          StrokeThickness="2"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"
+                          StrokeLineJoin="Round"
+                          Visibility="Collapsed" />
+                  </Grid>
+                  <ContentPresenter Grid.Column="1"
+                                    ContentSource="Header"
+                                    RecognizesAccessKey="True"
+                                    VerticalAlignment="Center"
+                                    Margin="8,0,8,0" />
+                  <Path x:Name="SubmenuArrow"
+                        Grid.Column="2"
+                        Data="M 1,1 L 5,5 L 1,9"
+                        Stroke="{TemplateBinding Foreground}"
+                        StrokeThickness="1.6"
+                        StrokeStartLineCap="Round"
+                        StrokeEndLineCap="Round"
+                        StrokeLineJoin="Round"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Visibility="Collapsed" />
+                </Grid>
+              </Border>
+              <Popup x:Name="PART_Popup"
+                     Placement="Right"
+                     PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+                     IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
+                     AllowsTransparency="True"
+                     Focusable="False"
+                     PopupAnimation="Fade">
+                <Border Background="{DynamicResource ContextMenuBackgroundBrush}"
+                        BorderBrush="{DynamicResource ContextMenuBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="4,6"
+                        SnapsToDevicePixels="True">
+                  <Border.Effect>
+                    <DropShadowEffect BlurRadius="16" ShadowDepth="1" Opacity="0.18" Direction="270" Color="#000000" />
+                  </Border.Effect>
+                  <ScrollViewer CanContentScroll="True"
+                                Focusable="False"
+                                HorizontalScrollBarVisibility="Disabled"
+                                VerticalScrollBarVisibility="Auto">
+                    <ItemsPresenter x:Name="ItemsPresenter"
+                                    KeyboardNavigation.DirectionalNavigation="Cycle" />
+                  </ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="HasItems" Value="True">
+                <Setter TargetName="SubmenuArrow" Property="Visibility" Value="Visible" />
+              </Trigger>
+              <Trigger Property="IsCheckable" Value="True">
+                <Setter TargetName="IconPresenter" Property="Visibility" Value="Collapsed" />
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
+              </Trigger>
+              <Trigger Property="IsHighlighted" Value="True">
+                <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource ContextMenuItemHoverBrush}" />
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="ItemBorder" Property="Opacity" Value="0.45" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
   </Application.Resources>
 </Application>

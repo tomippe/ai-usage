@@ -84,19 +84,34 @@ internal static class ProviderAvailability
     {
         if (OpenAiCodexInstallCache.Value is not { } installRoot) yield break;
 
-        var assets = Path.Combine(installRoot, "assets");
         var light = WindowsTheme.IsLightTaskbarShellTheme();
-        var themed16 = Path.Combine(
-            assets,
-            light
-                ? "Square44x44Logo.targetsize-16_altform-lightunplated.png"
-                : "Square44x44Logo.targetsize-16_altform-unplated.png");
-        if (File.Exists(themed16)) yield return themed16;
-
-        foreach (var name in new[] { "Square44x44Logo.png", "icon.png" })
+        var assetFolders = new[]
         {
-            var p = Path.Combine(assets, name);
-            if (File.Exists(p)) yield return p;
+            Path.Combine(installRoot, "assets"),
+            Path.Combine(installRoot, "Assets"),
+            installRoot,
+        };
+        foreach (var folder in assetFolders)
+        {
+            var themed16 = Path.Combine(
+                folder,
+                light
+                    ? "Square44x44Logo.targetsize-16_altform-lightunplated.png"
+                    : "Square44x44Logo.targetsize-16_altform-unplated.png");
+            if (File.Exists(themed16)) yield return themed16;
+
+            foreach (var name in new[]
+            {
+                "Square44x44Logo.png",
+                "Square44x44Logo.scale-200.png",
+                "Square44x44Logo.targetsize-48.png",
+                "StoreLogo.png",
+                "icon.png",
+            })
+            {
+                var path = Path.Combine(folder, name);
+                if (File.Exists(path)) yield return path;
+            }
         }
 
         var res = Path.Combine(installRoot, "app", "resources");
@@ -149,8 +164,25 @@ internal static class ProviderAvailability
         return result;
     }
 
-    private static string? FindOpenAiCodexInstallUncached() =>
-        RunPowerShell("(Get-AppxPackage -Name 'OpenAI.Codex' | Select-Object -ExpandProperty InstallLocation -First 1)");
+    private static string? FindOpenAiCodexInstallUncached()
+    {
+        // Store の表示名やパッケージ名は変わることがあるため、StartApps の AUMID から実際の family を引く。
+        if (FindChatGPTAppId() is { } appId)
+        {
+            var separator = appId.IndexOf('!');
+            var packageFamily = separator >= 0 ? appId[..separator] : appId;
+            if (!string.IsNullOrWhiteSpace(packageFamily))
+            {
+                var escapedFamily = packageFamily.Replace("'", "''", StringComparison.Ordinal);
+                var install = RunPowerShell(
+                    $"(Get-AppxPackage -PackageFamilyName '{escapedFamily}' | Select-Object -ExpandProperty InstallLocation -First 1)");
+                if (!string.IsNullOrWhiteSpace(install)) return install;
+            }
+        }
+
+        // 旧版や AUMID を持たない構成向けのフォールバック。
+        return RunPowerShell("(Get-AppxPackage -Name 'OpenAI.Codex' | Select-Object -ExpandProperty InstallLocation -First 1)");
+    }
 
     private static string? RunPowerShell(string command)
     {
@@ -167,8 +199,17 @@ internal static class ProviderAvailability
             };
             using var process = Process.Start(start);
             if (process is null) return null;
-            var result = process.StandardOutput.ReadToEnd().Trim();
-            if (!process.WaitForExit(5000)) process.Kill(true);
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(5000))
+            {
+                process.Kill(true);
+                process.WaitForExit(1000);
+                return null;
+            }
+
+            if (!Task.WhenAll(output, error).Wait(TimeSpan.FromSeconds(1))) return null;
+            var result = output.GetAwaiter().GetResult().Trim();
             return result.Length == 0 ? null : result;
         }
         catch { return null; }

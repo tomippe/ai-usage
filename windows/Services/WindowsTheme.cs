@@ -41,17 +41,26 @@ internal static class WindowsTheme
         // フローティング窓: Win11 DWM システムバックドロップ成功時は Window を Transparent + 薄いティント（下記 ApplyFloatingWindowBackdrop）。
         // 未対応 OS では不透明のまま（レイヤード＋透明だけだとクライアントが黒一色になりがち）。
         var panelSolid = new SolidColorBrush(isLight ? Color.FromRgb(0xF9, 0xF9, 0xF9) : Color.FromRgb(0x2C, 0x2C, 0x2C));
+        var foreground = new SolidColorBrush(isLight ? Color.FromRgb(0x1A, 0x1A, 0x1A) : Color.FromRgb(0xF3, 0xF3, 0xF3));
         app.Resources["PanelBrush"] = panelSolid;
         app.Resources["WindowChromeBrush"] = panelSolid;
         app.Resources["PanelSurfaceBrush"] = panelSolid;
         app.Resources["PanelBorderBrush"] = new SolidColorBrush(isLight ? Color.FromArgb(0x55, 0x00, 0x00, 0x00) : Color.FromArgb(0x45, 0xFF, 0xFF, 0xFF));
-        app.Resources["ForegroundBrush"] = new SolidColorBrush(isLight ? Color.FromRgb(0x1A, 0x1A, 0x1A) : Color.FromRgb(0xF3, 0xF3, 0xF3));
+        app.Resources["ForegroundBrush"] = foreground;
 
         // Win11-ish context menu (WPF): acrylic-tinted fill + hairline border
         var menuBg = isLight ? Color.FromRgb(0xF3, 0xF3, 0xF3) : Color.FromRgb(0x2C, 0x2C, 0x2C);
         var menuBorder = isLight ? Color.FromArgb(0x44, 0x00, 0x00, 0x00) : Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF);
-        app.Resources["ContextMenuBackgroundBrush"] = new SolidColorBrush(menuBg);
+        var menuBackground = new SolidColorBrush(menuBg);
+        app.Resources["ContextMenuBackgroundBrush"] = menuBackground;
         app.Resources["ContextMenuBorderBrush"] = new SolidColorBrush(menuBorder);
+        app.Resources["ContextMenuItemHoverBrush"] = new SolidColorBrush(
+            isLight ? Color.FromRgb(0xE5, 0xE5, 0xE5) : Color.FromRgb(0x43, 0x43, 0x43));
+        app.Resources["ContextMenuAccentBrush"] = ControlAccentBrush();
+
+        // WPF の MenuItem サブメニューも同じ Windows 11 風テンプレートとテーマ色を使う。
+        app.Resources[SystemColors.MenuBrushKey] = menuBackground;
+        app.Resources[SystemColors.MenuTextBrushKey] = foreground;
     }
 
     public static bool RefreshIfChanged(Application app)

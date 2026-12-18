@@ -67,6 +67,12 @@ internal static class ProviderAppIcon
         if (path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
             return LoadIco(path);
 
+        if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+        {
+            var shellIcon = LoadShellIcon(path);
+            if (shellIcon is not null) return shellIcon;
+        }
+
         // 実ファイルでは .exe の埋め込みアイコンを直接取る（SHGFI_SMALL は汎用アイコンになることがある）
         if (!path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
             && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
@@ -91,12 +97,8 @@ internal static class ProviderAppIcon
         try
         {
             var info = new SHFILEINFO();
-            var isShell = path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
             // デフォルト（大）アイコンを取得してから縮小（SHGFI_SMALLICON は汎用・白紙になることがある）
-            var flags = SHGFI_ICON;
-            if (isShell) flags |= SHGFI_USEFILEATTRIBUTES;
-            var attributes = isShell ? FILE_ATTRIBUTE_NORMAL : 0u;
-            var result = SHGetFileInfo(path, attributes, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), flags);
+            var result = SHGetFileInfo(path, 0, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), SHGFI_ICON);
             if (result == IntPtr.Zero || info.hIcon == IntPtr.Zero) return null;
 
             try
@@ -116,6 +118,47 @@ internal static class ProviderAppIcon
         catch
         {
             return null;
+        }
+    }
+
+    private static ImageSource? LoadShellIcon(string parsingName)
+    {
+        IntPtr itemIdList = IntPtr.Zero;
+        try
+        {
+            if (SHParseDisplayName(parsingName, IntPtr.Zero, out itemIdList, 0, out _) < 0
+                || itemIdList == IntPtr.Zero) return null;
+
+            var info = new SHFILEINFO();
+            var result = SHGetFileInfo(
+                itemIdList,
+                0,
+                ref info,
+                (uint)Marshal.SizeOf<SHFILEINFO>(),
+                SHGFI_PIDL | SHGFI_ICON);
+            if (result == IntPtr.Zero || info.hIcon == IntPtr.Zero) return null;
+
+            try
+            {
+                var source = Imaging.CreateBitmapSourceFromHIcon(
+                    info.hIcon,
+                    Int32Rect.Empty,
+                    BitmapSizeOptions.FromWidthAndHeight(MenuBarIconSize, MenuBarIconSize));
+                source.Freeze();
+                return source;
+            }
+            finally
+            {
+                DestroyIcon(info.hIcon);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (itemIdList != IntPtr.Zero) Marshal.FreeCoTaskMem(itemIdList);
         }
     }
 
@@ -171,8 +214,7 @@ internal static class ProviderAppIcon
     }
 
     private const uint SHGFI_ICON = 0x000000100;
-    private const uint SHGFI_USEFILEATTRIBUTES = 0x000000010;
-    private const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
+    private const uint SHGFI_PIDL = 0x000000008;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct SHFILEINFO
@@ -188,6 +230,22 @@ internal static class ProviderAppIcon
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+    private static extern int SHParseDisplayName(
+        string pszName,
+        IntPtr pbc,
+        out IntPtr ppidl,
+        uint sfgaoIn,
+        out uint psfgaoOut);
+
+    [DllImport("shell32.dll", EntryPoint = "SHGetFileInfoW", CharSet = CharSet.Unicode, ExactSpelling = true, PreserveSig = true)]
+    private static extern IntPtr SHGetFileInfo(
+        IntPtr pszPath,
+        uint dwFileAttributes,
+        ref SHFILEINFO psfi,
+        uint cbFileInfo,
+        uint uFlags);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);

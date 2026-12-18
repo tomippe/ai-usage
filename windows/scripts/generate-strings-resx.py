@@ -23,6 +23,11 @@ STRINGS: dict[str, list[str]] = {
     "voiceAlerts": ["Voice Alerts", "音声通知", "语音提醒"],
     "voiceEnabled": ["Enable Voice Alerts", "音声通知を有効にする", "启用语音提醒"],
     "openAtLogin": ["Open at Login", "ログイン時に開く", "登录时打开"],
+    "startupEnableBlocked": [
+        "Windows is blocking startup for this app. Enable it in Settings > Apps > Startup or Task Manager > Startup apps.",
+        "Windows側でログイン起動が無効です。設定の「アプリ > スタートアップ」またはタスク マネージャーで有効にしてください。",
+        "Windows 已阻止此应用登录时启动。请在“设置 > 应用 > 启动”或任务管理器中启用。",
+    ],
     "about": ["About AI Usage…", "AI Usage について…", "关于 AI Usage…"],
     "feedback": ["Send Feedback…", "フィードバックを送る…", "发送反馈…"],
     "updates": ["Check for Updates…", "アップデートを確認…", "检查更新…"],

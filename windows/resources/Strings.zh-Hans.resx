@@ -85,6 +85,9 @@
   <data name="openAtLogin" xml:space="preserve">
     <value>登录时打开</value>
   </data>
+  <data name="startupEnableBlocked" xml:space="preserve">
+    <value>Windows 已阻止此应用登录时启动。请在“设置 &gt; 应用 &gt; 启动”或任务管理器中启用。</value>
+  </data>
   <data name="about" xml:space="preserve">
     <value>关于 AI Usage…</value>
   </data>

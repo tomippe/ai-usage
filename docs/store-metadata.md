@@ -188,4 +188,4 @@ These products are **not bundled** with AI Usage. If they are missing, the windo
 - [ ] Assets\*.png 生成（generate-assets.ps1）
 - [ ] .\build.ps1 で MSIX VERIFY / 署名成功
 - [ ] プライバシー URL が公開済み
-- [ ] 紹介ページに Windows / Store ボタン（公開後に app-winurl 更新）
+- [x] 紹介ページに Windows / Store ボタン（`app-winurl` / `app-windesc`）

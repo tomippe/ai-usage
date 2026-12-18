@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 enum CodexUsageClient {
     private static let fetchTimeout: TimeInterval = 15
@@ -41,7 +42,7 @@ enum CodexUsageClient {
         let outputPipe = Pipe()
         process.standardInput = inputPipe
         process.standardOutput = outputPipe
-        process.standardError = Pipe()
+        process.standardError = FileHandle.nullDevice
 
         let writer = inputPipe.fileHandleForWriting
         let reader = outputPipe.fileHandleForReading
@@ -56,8 +57,22 @@ enum CodexUsageClient {
             writer.closeFile()
             if process.isRunning {
                 process.terminate()
+                let terminateDeadline = Date().addingTimeInterval(1)
+                while process.isRunning && Date() < terminateDeadline {
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+                if process.isRunning {
+                    _ = kill(process.processIdentifier, SIGKILL)
+                }
             }
-            process.waitUntilExit()
+            if process.isRunning {
+                // Reap a stubborn child without holding the usage refresh worker.
+                DispatchQueue.global(qos: .utility).async {
+                    process.waitUntilExit()
+                }
+            } else {
+                process.waitUntilExit()
+            }
         }
 
         func send(_ object: [String: Any]) {
@@ -77,14 +92,14 @@ enum CodexUsageClient {
             ],
         ])
 
-        guard waitForResponse(id: 1, reader: reader, process: process) != nil else {
+        guard waitForResponse(id: 1, reader: reader) != nil else {
             return (nil, process.isRunning ? "timeout" : "not_initialized")
         }
 
         send(["jsonrpc": "2.0", "method": "initialized", "params": [:] as [String: Any]])
         send(["jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": [:] as [String: Any]])
 
-        guard let ratePayload = waitForResponse(id: 2, reader: reader, process: process) else {
+        guard let ratePayload = waitForResponse(id: 2, reader: reader) else {
             return (nil, "no_rate_limits")
         }
 
@@ -92,44 +107,63 @@ enum CodexUsageClient {
     }
 
     /// initialize / account/rateLimits/read の id 応答を待つ（通知行は読み飛ばす）。
-    private static func waitForResponse(id: Int, reader: FileHandle, process: Process) -> [String: Any]? {
-        let deadline = Date().addingTimeInterval(fetchTimeout)
+    private static func waitForResponse(id: Int, reader: FileHandle) -> [String: Any]? {
+        let lock = NSLock()
+        let semaphore = DispatchSemaphore(value: 0)
         var buffer = Data()
+        var response: [String: Any]?
+        var finished = false
 
-        while Date() < deadline {
-            if !process.isRunning, buffer.isEmpty {
-                let chunk = reader.availableData
-                if chunk.isEmpty { break }
-                buffer.append(chunk)
-            } else {
-                let chunk = reader.availableData
-                if !chunk.isEmpty {
-                    buffer.append(chunk)
-                } else {
-                    Thread.sleep(forTimeInterval: 0.03)
-                }
+        // `availableData` blocks until data arrives. Read it only from the readability
+        // callback so a silent app-server cannot hold the refresh worker indefinitely.
+        reader.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            lock.lock()
+            guard !finished else {
+                lock.unlock()
+                return
             }
 
+            if chunk.isEmpty {
+                finished = true
+                lock.unlock()
+                semaphore.signal()
+                return
+            }
+
+            buffer.append(chunk)
+            var foundResponse = false
             while let newline = buffer.firstIndex(of: 0x0A) {
                 let lineData = buffer[..<newline]
-                buffer = buffer[(newline + 1)...]
+                buffer.removeSubrange(...newline)
                 guard let line = String(data: lineData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !line.isEmpty,
                       let json = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
                 else { continue }
 
                 if let responseId = json["id"] as? Int, responseId == id, json["result"] != nil {
-                    return json
+                    response = json
+                    finished = true
+                    foundResponse = true
+                    break
                 }
                 if let responseId = json["id"] as? Int, responseId == id, let err = json["error"] {
                     NSLog("Codex app-server error id=\(id): \(err)")
-                    return nil
+                    finished = true
+                    foundResponse = true
+                    break
                 }
             }
-
-            if !process.isRunning, buffer.isEmpty { break }
+            lock.unlock()
+            if foundResponse { semaphore.signal() }
         }
-        return nil
+
+        let didTimeout = semaphore.wait(timeout: .now() + fetchTimeout) == .timedOut
+        reader.readabilityHandler = nil
+        lock.lock()
+        let result = didTimeout ? nil : response
+        lock.unlock()
+        return result
     }
 
     private static func parseRateLimits(_ response: [String: Any], fetchedAt: Date) -> (snapshot: CodexUsageSnapshot?, errorCode: String?) {

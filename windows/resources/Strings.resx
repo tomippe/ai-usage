@@ -85,6 +85,9 @@
   <data name="openAtLogin" xml:space="preserve">
     <value>Open at Login</value>
   </data>
+  <data name="startupEnableBlocked" xml:space="preserve">
+    <value>Windows is blocking startup for this app. Enable it in Settings &gt; Apps &gt; Startup or Task Manager &gt; Startup apps.</value>
+  </data>
   <data name="about" xml:space="preserve">
     <value>About AI Usage…</value>
   </data>

@@ -67,9 +67,26 @@ function Sync-MsStoreAuthAliases {
     }
 }
 
+function Get-MsStoreSecretsEnvPath {
+    foreach ($candidate in @(
+            'Z:\Secrets\microsoft-store.env'
+            '/Users/tomippe/Secrets/microsoft-store.env'
+        )) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate)) {
+            return $candidate
+        }
+    }
+    return $null
+}
+
 function Load-MsStoreEnv {
     param([string]$ProjectRoot = "")
 
+    $secretsEnv = Get-MsStoreSecretsEnvPath
+    if ($secretsEnv) {
+        Import-MsStoreEnvFile $secretsEnv
+    }
+    # Windows 署名パス等は %USERPROFILE%\.msstore-env で上書き（Secrets 内の Mac パス対策）
     Import-MsStoreEnvFile (Join-Path $env:USERPROFILE '.msstore-env')
     # Y: 共有ドライブ上の正本（Windows PC で USERPROFILE 側が署名のみのとき）
     Import-MsStoreEnvFile 'Y:\.msstore-env'

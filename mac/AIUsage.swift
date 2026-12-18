@@ -197,9 +197,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             usageAlertAnnouncer.stopPreview()
             return
         }
+        let provider = displayProvider() ?? .cursor
         usageAlertAnnouncer.preview(UsageThresholdAlert(
-            provider: displayProvider() ?? .cursor,
-            window: .standard,
+            provider: provider,
+            window: provider == .codex ? .fiveHour : .standard,
             thresholdPercent: threshold
         ))
     }

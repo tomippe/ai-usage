@@ -5,7 +5,8 @@
 - Windows 10 SDK（`makeappx.exe`）
 - .NET 10 SDK
 - Partner Center のアプリ登録（Store ID 取得後 `.env` に設定）
-- 署名 PFX: `%USERPROFILE%\.msstore-env`（`build-common/msstore-env.example`）
+- Entra / 提出 API: `Z:\Secrets\microsoft-store.env`（Mac: `~/Secrets/microsoft-store.env`）
+- 署名 PFX: 上記 + `%USERPROFILE%\.msstore-env`（Windows は後者が Mac パスを上書き）
 
 ## ビルド
 

@@ -1,6 +1,9 @@
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using AIUsage.Windows.Models;
 using Microsoft.Win32;
+using Windows.ApplicationModel;
 
 namespace AIUsage.Windows.Services;
 
@@ -10,7 +13,13 @@ internal static class Settings
     private static readonly string Folder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AI Usage");
     private static readonly string FilePath = Path.Combine(Folder, "settings.json");
+    private const string StartupTaskId = "AIUsageStartup";
+    private const int ErrorSuccess = 0;
+    private const int ErrorInsufficientBuffer = 122;
     private static SettingsData _data = new();
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, StringBuilder? packageFullName);
 
     private sealed class SettingsData
     {
@@ -110,8 +119,14 @@ internal static class Settings
         }
     }
 
-    public static bool IsOpenAtLoginEnabled()
+    public static async Task<bool> IsOpenAtLoginEnabledAsync()
     {
+        if (IsPackaged())
+        {
+            var startupTask = await StartupTask.GetAsync(StartupTaskId);
+            return startupTask.State is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
+        }
+
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
@@ -120,8 +135,22 @@ internal static class Settings
         catch { return false; }
     }
 
-    public static void SetOpenAtLogin(bool enabled)
+    public static async Task<bool> SetOpenAtLoginAsync(bool enabled)
     {
+        if (IsPackaged())
+        {
+            var startupTask = await StartupTask.GetAsync(StartupTaskId);
+            if (enabled)
+            {
+                var state = await startupTask.RequestEnableAsync();
+                return state is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
+            }
+
+            if (startupTask.State == StartupTaskState.Enabled)
+                startupTask.Disable();
+            return startupTask.State is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
+        }
+
         using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
         if (enabled)
         {
@@ -132,6 +161,14 @@ internal static class Settings
         {
             key.DeleteValue("AI Usage", false);
         }
+        return enabled;
+    }
+
+    private static bool IsPackaged()
+    {
+        uint length = 0;
+        var result = GetCurrentPackageFullName(ref length, null);
+        return result is ErrorSuccess or ErrorInsufficientBuffer;
     }
 
     private static void SaveLocked()

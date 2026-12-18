@@ -85,6 +85,9 @@
   <data name="openAtLogin" xml:space="preserve">
     <value>ログイン時に開く</value>
   </data>
+  <data name="startupEnableBlocked" xml:space="preserve">
+    <value>Windows側でログイン起動が無効です。設定の「アプリ &gt; スタートアップ」またはタスク マネージャーで有効にしてください。</value>
+  </data>
   <data name="about" xml:space="preserve">
     <value>AI Usage について…</value>
   </data>

@@ -22,9 +22,15 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _claudeTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly DispatcherTimer _foregroundTimer = new() { Interval = TimeSpan.FromMilliseconds(800) };
     private readonly Dictionary<ProviderKind, UsageSnapshot> _snapshots = [];
+    private readonly Dictionary<ProviderKind, ImageSource?> _providerIcons = [];
+    private readonly HashSet<ProviderKind> _providerIconsLoaded = [];
+    private readonly HashSet<ProviderKind> _providerIconsLoading = [];
+    private IReadOnlyList<ProviderKind> _installedProviders = [];
     private ProviderKind _displayProvider = Settings.LastProvider;
     private bool _fetching;
+    private bool _providerDiscoveryComplete;
     private double? _exchangeRate;
+    private int _providerIconGeneration;
     /// <summary>DWM システムバックドロップでクライアント透明化済み。<see cref="WindowsTheme.RefreshIfChanged"/> のあとに再適用する。</summary>
     private bool _floatingBackdropActive;
     public MainWindow()
@@ -123,26 +129,38 @@ public partial class MainWindow : Window
             && DateTimeOffset.UtcNow - _lastFullRefresh < TimeSpan.FromMinutes(1)) return;
         _fetching = true;
         UpdateDisplay();
+        var failed = false;
         try
         {
-            var refreshed = await _usageService.RefreshAllAsync();
+            // Provider discovery may launch PowerShell before the clients reach their
+            // first await. Keep that synchronous work off the WPF dispatcher so the
+            // foreground-app timer can continue switching providers during refresh.
+            var refreshed = await Task.Run(() => _usageService.RefreshAllAsync());
             _snapshots.Clear();
+            _installedProviders = refreshed.Select(snapshot => snapshot.Provider).ToArray();
+            _providerDiscoveryComplete = true;
             foreach (var snapshot in refreshed)
             {
                 _snapshots[snapshot.Provider] = snapshot;
                 ObserveUsageAlerts(snapshot);
             }
             _lastFullRefresh = DateTimeOffset.UtcNow;
-            try { _exchangeRate = await CurrencyService.GetRateAsync(Settings.Currency, cancellationToken: default).ConfigureAwait(false); }
+            try { _exchangeRate = await CurrencyService.GetRateAsync(Settings.Currency, cancellationToken: default); }
             catch { _exchangeRate = null; }
             if (!_snapshots.ContainsKey(_displayProvider)) _displayProvider = ChooseInitialProvider();
             UpdateDisplay();
         }
         catch
         {
+            failed = true;
+            _providerDiscoveryComplete = true;
             UsageText.Text = Localizer.Get("unavailable");
         }
-        finally { _fetching = false; }
+        finally
+        {
+            _fetching = false;
+            if (!failed) UpdateDisplay();
+        }
     }
 
     private DateTimeOffset _lastFullRefresh = DateTimeOffset.MinValue;
@@ -152,6 +170,8 @@ public partial class MainWindow : Window
         if (!ProviderAvailability.IsClaudeInstalled) return;
         var snapshot = await _usageService.RefreshClaudeStatusLineAsync();
         _snapshots[snapshot.Provider] = snapshot;
+        if (snapshot.IsInstalled && !_installedProviders.Contains(snapshot.Provider))
+            _installedProviders = [.. _installedProviders, snapshot.Provider];
         ObserveUsageAlerts(snapshot);
         UpdateDisplay();
     }
@@ -189,14 +209,18 @@ public partial class MainWindow : Window
 
     private ProviderKind ChooseInitialProvider()
     {
-        if (ProviderAvailability.InstalledProviders().Contains(Settings.LastProvider)) return Settings.LastProvider;
-        return ProviderAvailability.InstalledProviders().FirstOrDefault();
+        if (_installedProviders.Contains(Settings.LastProvider)) return Settings.LastProvider;
+        return _installedProviders.FirstOrDefault();
     }
 
     private void UpdateForegroundProvider()
     {
         var themeChanged = WindowsTheme.RefreshIfChanged(Application.Current);
-        if (themeChanged) ProviderAppIcon.ClearCache();
+        if (themeChanged)
+        {
+            InvalidateProviderIcons();
+            UpdateDisplay();
+        }
         TryApplyFloatingWindowBackdrop();
         var windowHandle = GetForegroundWindow();
         if (windowHandle == IntPtr.Zero) return;
@@ -211,7 +235,9 @@ public partial class MainWindow : Window
                 "chatgpt" or "codex" or "chatgpt-desktop" => ProviderKind.Codex,
                 _ => null,
             };
-            if (provider is null || !ProviderAvailability.InstalledProviders().Contains(provider.Value)) return;
+            // An active process is sufficient evidence that this provider is installed.
+            // Avoid process and package discovery on the dispatcher timer path.
+            if (provider is null) return;
             if (_displayProvider == provider.Value) return;
             _displayProvider = provider.Value;
             Settings.LastProvider = provider.Value;
@@ -222,17 +248,23 @@ public partial class MainWindow : Window
 
     private void UpdateDisplay()
     {
-        var installed = ProviderAvailability.InstalledProviders();
-        if (installed.Count == 0)
+        if (_installedProviders.Count == 0)
         {
-            ApplyProviderIcon(null, "AI");
-            UsageText.Text = Localizer.Get("noProviders");
+            ApplyProviderIcon(null, _fetching || !_providerDiscoveryComplete ? ProviderNames.Glyph(_displayProvider) : "AI");
+            UsageText.Text = _fetching || !_providerDiscoveryComplete
+                ? Localizer.Get("loading")
+                : Localizer.Get("noProviders");
             return;
         }
 
-        if (!installed.Contains(_displayProvider)) _displayProvider = ChooseInitialProvider();
-        ApplyProviderIcon(ProviderAppIcon.GetIcon(_displayProvider), ProviderNames.Glyph(_displayProvider));
-        if (_snapshots.TryGetValue(_displayProvider, out var snapshot))
+        if (!_snapshots.ContainsKey(_displayProvider)) _displayProvider = ChooseInitialProvider();
+        UpdateProviderIcon(_displayProvider);
+        UpdateUsageText(_displayProvider);
+    }
+
+    private void UpdateUsageText(ProviderKind provider)
+    {
+        if (_snapshots.TryGetValue(provider, out var snapshot))
         {
             if (snapshot.HasUsage) UsageText.Text = snapshot.CompactText;
             else if (snapshot.ErrorCode == "not_logged_in") UsageText.Text = Localizer.Get("notLoggedIn");
@@ -243,6 +275,39 @@ public partial class MainWindow : Window
         {
             UsageText.Text = _fetching ? Localizer.Get("loading") : Localizer.Get("unavailable");
         }
+    }
+
+    private async void UpdateProviderIcon(ProviderKind provider)
+    {
+        if (_providerIconsLoaded.Contains(provider))
+        {
+            ApplyProviderIcon(_providerIcons[provider], ProviderNames.Glyph(provider));
+            return;
+        }
+
+        ApplyProviderIcon(null, ProviderNames.Glyph(provider));
+        if (!_providerIconsLoading.Add(provider)) return;
+
+        var generation = _providerIconGeneration;
+        ImageSource? icon = null;
+        try { icon = await Task.Run(() => ProviderAppIcon.GetIcon(provider)); }
+        catch { }
+
+        if (generation != _providerIconGeneration) return;
+        _providerIconsLoading.Remove(provider);
+        _providerIconsLoaded.Add(provider);
+        _providerIcons[provider] = icon;
+        if (_displayProvider == provider)
+            ApplyProviderIcon(icon, ProviderNames.Glyph(provider));
+    }
+
+    private void InvalidateProviderIcons()
+    {
+        ProviderAppIcon.ClearCache();
+        _providerIconGeneration++;
+        _providerIcons.Clear();
+        _providerIconsLoaded.Clear();
+        _providerIconsLoading.Clear();
     }
 
     private void ApplyProviderIcon(ImageSource? icon, string fallbackGlyph)
@@ -309,11 +374,16 @@ public partial class MainWindow : Window
 
         if (menu.Items.Count == 0)
         {
-            var installed = ProviderAvailability.InstalledProviders();
-            if (installed.Count == 0)
-                menu.Items.Add(new MenuItem { Header = Localizer.Get("noProviders"), IsEnabled = false });
+            if (_installedProviders.Count == 0)
+                menu.Items.Add(new MenuItem
+                {
+                    Header = _fetching || !_providerDiscoveryComplete
+                        ? Localizer.Get("loading")
+                        : Localizer.Get("noProviders"),
+                    IsEnabled = false,
+                });
             else
-                foreach (var provider in installed)
+                foreach (var provider in _installedProviders)
                     menu.Items.Add(new MenuItem { Header = $"{ProviderNames.DisplayName(provider)} — {Localizer.Get("loading")}", IsEnabled = false });
         }
 
@@ -324,11 +394,26 @@ public partial class MainWindow : Window
         menu.Items.Add(BuildCurrencyMenu());
         menu.Items.Add(BuildVoiceAlertsMenu());
 
-        var login = new MenuItem { Header = Localizer.Get("openAtLogin"), IsCheckable = true, IsChecked = Settings.IsOpenAtLoginEnabled() };
-        login.Click += (_, _) =>
+        var login = new MenuItem { Header = Localizer.Get("openAtLogin"), IsCheckable = true, IsEnabled = false };
+        menu.Opened += async (_, _) =>
         {
-            try { Settings.SetOpenAtLogin(login.IsChecked); }
+            try { login.IsChecked = await Settings.IsOpenAtLoginEnabledAsync(); }
+            catch { login.IsChecked = false; }
+            finally { login.IsEnabled = true; }
+        };
+        login.Click += async (_, _) =>
+        {
+            var requested = login.IsChecked;
+            login.IsEnabled = false;
+            try
+            {
+                var enabled = await Settings.SetOpenAtLoginAsync(requested);
+                login.IsChecked = enabled;
+                if (requested && !enabled)
+                    MessageBox.Show(Localizer.Get("startupEnableBlocked"), "AI Usage", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
             catch (Exception error) { MessageBox.Show(error.Message, "AI Usage", MessageBoxButton.OK, MessageBoxImage.Warning); }
+            finally { login.IsEnabled = true; }
         };
         menu.Items.Add(login);
         menu.Items.Add(new Separator());
@@ -390,7 +475,10 @@ public partial class MainWindow : Window
                 IsChecked = Settings.IsThresholdEnabled(threshold),
                 Tag = threshold,
             };
-            item.MouseEnter += (_, _) => _speech.Preview(_displayProvider, "standard", threshold);
+            item.MouseEnter += (_, _) => _speech.Preview(
+                _displayProvider,
+                _displayProvider == ProviderKind.Codex ? "fiveHour" : "standard",
+                threshold);
             item.MouseLeave += (_, _) => _speech.StopPreview();
             item.Click += (_, _) => Settings.SetThresholdEnabled(threshold, item.IsChecked);
             root.Items.Add(item);
