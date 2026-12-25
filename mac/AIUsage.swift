@@ -426,7 +426,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .codex:
             return codexSnapshot?.hasMenuUsage == true
         case .claude:
-            return claudeSnapshot?.hasMenuUsage == true
+            return true
         }
     }
 
@@ -508,7 +508,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return snap.codexMenuItemTitle()
         case .claude:
-            guard let snap = claudeSnapshot, snap.hasMenuUsage else { return "" }
+            guard let snap = claudeSnapshot, snap.hasMenuUsage else {
+                return "Claude — " + NSLocalizedString("status.awaiting_claude_code", comment: "")
+            }
             return snap.claudeMenuItemTitle()
         }
     }
