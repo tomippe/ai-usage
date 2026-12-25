@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromMinutes(1) };
     private readonly DispatcherTimer _claudeTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly DispatcherTimer _foregroundTimer = new() { Interval = TimeSpan.FromMilliseconds(800) };
+    private readonly DispatcherTimer _retryTimer = new();
     private readonly Dictionary<ProviderKind, UsageSnapshot> _snapshots = [];
     private readonly Dictionary<ProviderKind, ImageSource?> _providerIcons = [];
     private readonly HashSet<ProviderKind> _providerIconsLoaded = [];
@@ -31,6 +32,7 @@ public partial class MainWindow : Window
     private bool _providerDiscoveryComplete;
     private double? _exchangeRate;
     private int _providerIconGeneration;
+    private int _consecutiveFailedRefreshes;
     /// <summary>DWM システムバックドロップでクライアント透明化済み。<see cref="WindowsTheme.RefreshIfChanged"/> のあとに再適用する。</summary>
     private bool _floatingBackdropActive;
     public MainWindow()
@@ -42,6 +44,7 @@ public partial class MainWindow : Window
         _refreshTimer.Tick += async (_, _) => await RefreshUsageAsync(force: false);
         _claudeTimer.Tick += async (_, _) => await RefreshClaudeStatusLineAsync();
         _foregroundTimer.Tick += (_, _) => UpdateForegroundProvider();
+        _retryTimer.Tick += async (_, _) => await RefreshUsageAsync(force: true);
     }
 
     private void Window_SourceInitialized(object? sender, EventArgs e) =>
@@ -101,6 +104,7 @@ public partial class MainWindow : Window
         _refreshTimer.Stop();
         _claudeTimer.Stop();
         _foregroundTimer.Stop();
+        _retryTimer.Stop();
         _speech.Dispose();
     }
 
@@ -127,6 +131,7 @@ public partial class MainWindow : Window
         if (_fetching) return;
         if (!force && _snapshots.Values.Any(s => s.IsInstalled)
             && DateTimeOffset.UtcNow - _lastFullRefresh < TimeSpan.FromMinutes(1)) return;
+        _retryTimer.Stop();
         _fetching = true;
         UpdateDisplay();
         var failed = false;
@@ -135,26 +140,46 @@ public partial class MainWindow : Window
             // Provider discovery may launch PowerShell before the clients reach their
             // first await. Keep that synchronous work off the WPF dispatcher so the
             // foreground-app timer can continue switching providers during refresh.
+            var previous = new Dictionary<ProviderKind, UsageSnapshot>(_snapshots);
             var refreshed = await Task.Run(() => _usageService.RefreshAllAsync());
             _snapshots.Clear();
             _installedProviders = refreshed.Select(snapshot => snapshot.Provider).ToArray();
             _providerDiscoveryComplete = true;
-            foreach (var snapshot in refreshed)
+            foreach (var result in refreshed)
             {
+                var snapshot = result;
+                if (snapshot.IsInstalled && !snapshot.HasUsage
+                    && previous.TryGetValue(snapshot.Provider, out var lastGood) && lastGood.HasUsage)
+                {
+                    AppLog.Info($"Refresh temporarily failed for {snapshot.Provider} ({snapshot.ErrorCode ?? "unknown"}); keeping the last successful value");
+                    snapshot = lastGood;
+                }
+                else if (snapshot.IsInstalled && !snapshot.HasUsage)
+                {
+                    AppLog.Info($"Usage unavailable for {snapshot.Provider} ({snapshot.ErrorCode ?? "unknown"})");
+                }
                 _snapshots[snapshot.Provider] = snapshot;
                 ObserveUsageAlerts(snapshot);
             }
-            _lastFullRefresh = DateTimeOffset.UtcNow;
+            var anyUsage = refreshed.Any(snapshot => snapshot.HasUsage);
+            _lastFullRefresh = anyUsage ? DateTimeOffset.UtcNow : DateTimeOffset.MinValue;
+            if (anyUsage) _consecutiveFailedRefreshes = 0;
+            else if (_installedProviders.Count > 0) ScheduleRefreshRetry();
             try { _exchangeRate = await CurrencyService.GetRateAsync(Settings.Currency, cancellationToken: default); }
             catch { _exchangeRate = null; }
-            if (!_snapshots.ContainsKey(_displayProvider)) _displayProvider = ChooseInitialProvider();
+            if (!_snapshots.TryGetValue(_displayProvider, out var selected) || (!selected.HasUsage && anyUsage))
+                _displayProvider = ChooseInitialProvider();
             UpdateDisplay();
         }
-        catch
+        catch (Exception error)
         {
             failed = true;
             _providerDiscoveryComplete = true;
-            UsageText.Text = Localizer.Get("unavailable");
+            _lastFullRefresh = DateTimeOffset.MinValue;
+            AppLog.Error("Usage refresh failed", error);
+            if (_snapshots.Count == 0) UsageText.Text = Localizer.Get("unavailable");
+            else UpdateDisplay();
+            ScheduleRefreshRetry();
         }
         finally
         {
@@ -168,12 +193,31 @@ public partial class MainWindow : Window
     private async Task RefreshClaudeStatusLineAsync()
     {
         if (!ProviderAvailability.IsClaudeInstalled) return;
-        var snapshot = await _usageService.RefreshClaudeStatusLineAsync();
-        _snapshots[snapshot.Provider] = snapshot;
-        if (snapshot.IsInstalled && !_installedProviders.Contains(snapshot.Provider))
-            _installedProviders = [.. _installedProviders, snapshot.Provider];
-        ObserveUsageAlerts(snapshot);
-        UpdateDisplay();
+        try
+        {
+            var snapshot = await _usageService.RefreshClaudeStatusLineAsync();
+            if (!snapshot.HasUsage && _snapshots.TryGetValue(snapshot.Provider, out var previous) && previous.HasUsage)
+            {
+                AppLog.Info($"Claude status refresh temporarily failed ({snapshot.ErrorCode ?? "unknown"}); keeping the last successful value");
+                return;
+            }
+            if (!snapshot.HasUsage) AppLog.Info($"Claude usage unavailable ({snapshot.ErrorCode ?? "unknown"})");
+            _snapshots[snapshot.Provider] = snapshot;
+            if (snapshot.IsInstalled && !_installedProviders.Contains(snapshot.Provider))
+                _installedProviders = [.. _installedProviders, snapshot.Provider];
+            ObserveUsageAlerts(snapshot);
+            UpdateDisplay();
+        }
+        catch (Exception error) { AppLog.Error("Claude status refresh failed", error); }
+    }
+
+    private void ScheduleRefreshRetry()
+    {
+        if (_consecutiveFailedRefreshes >= 3) return;
+        var delaySeconds = _consecutiveFailedRefreshes switch { 0 => 5, 1 => 15, _ => 30 };
+        _consecutiveFailedRefreshes++;
+        _retryTimer.Interval = TimeSpan.FromSeconds(delaySeconds);
+        _retryTimer.Start();
     }
 
     private void ObserveUsageAlerts(UsageSnapshot snapshot)
@@ -209,6 +253,10 @@ public partial class MainWindow : Window
 
     private ProviderKind ChooseInitialProvider()
     {
+        if (_snapshots.TryGetValue(Settings.LastProvider, out var preferred) && preferred.HasUsage)
+            return Settings.LastProvider;
+        foreach (var provider in _installedProviders)
+            if (_snapshots.TryGetValue(provider, out var snapshot) && snapshot.HasUsage) return provider;
         if (_installedProviders.Contains(Settings.LastProvider)) return Settings.LastProvider;
         return _installedProviders.FirstOrDefault();
     }
@@ -257,7 +305,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!_snapshots.ContainsKey(_displayProvider)) _displayProvider = ChooseInitialProvider();
+        if (!_snapshots.TryGetValue(_displayProvider, out var selected) || (!selected.HasUsage && _snapshots.Values.Any(s => s.HasUsage)))
+            _displayProvider = ChooseInitialProvider();
         UpdateProviderIcon(_displayProvider);
         UpdateUsageText(_displayProvider);
     }
@@ -489,10 +538,13 @@ public partial class MainWindow : Window
 
     private static string GetUpdatesUrl()
     {
+        // Store package metadata supplies this ID at build time, not as a runtime
+        // environment variable. Keep the published ID as the fallback so Store
+        // installs never send users to the portable-build GitHub release page.
+        const string publishedStoreId = "9N4C1P9HZ3VV";
         var storeId = Environment.GetEnvironmentVariable("MS_STORE_PRODUCT_ID");
-        return string.IsNullOrWhiteSpace(storeId)
-            ? "https://github.com/tomippe/ai-usage/releases"
-            : $"https://apps.microsoft.com/detail/{storeId.Trim()}";
+        if (string.IsNullOrWhiteSpace(storeId)) storeId = publishedStoreId;
+        return $"ms-windows-store://pdp/?ProductId={Uri.EscapeDataString(storeId.Trim())}";
     }
 
     private void OpenProvider(ProviderKind provider)
@@ -561,6 +613,8 @@ public partial class MainWindow : Window
         var executable = ResolveExecutablePath();
         if (string.IsNullOrWhiteSpace(executable)) return;
 
+        var app = Application.Current as App;
+        if (app is null || !app.ReleaseInstanceMutexForRestart()) return;
         var dir = Path.GetDirectoryName(executable);
         try
         {
@@ -572,6 +626,8 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            app.ReacquireInstanceMutexAfterFailedRestart();
+            AppLog.Error("Could not restart the application", ex);
             MessageBox.Show(ex.Message, "AI Usage", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }

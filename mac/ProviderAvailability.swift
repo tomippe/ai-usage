@@ -7,6 +7,7 @@ enum ProviderAvailability {
         "com.tomippe.CursorWrap",
     ]
     private static let codexBundleID = "com.openai.codex"
+    private static let claudeDesktopBundleID = "com.anthropic.claudefordesktop"
 
     static func isCursorBundle(_ bundleID: String?) -> Bool {
         guard let bundleID else { return false }
@@ -17,9 +18,14 @@ enum ProviderAvailability {
         bundleID == codexBundleID
     }
 
+    static func isClaudeBundle(_ bundleID: String?) -> Bool {
+        bundleID == claudeDesktopBundleID
+    }
+
     static func provider(forBundleID bundleID: String?) -> ProviderKind? {
         if isCursorBundle(bundleID) { return .cursor }
         if isCodexBundle(bundleID) { return .codex }
+        if isClaudeBundle(bundleID) { return .claude }
         return nil
     }
 
@@ -36,7 +42,10 @@ enum ProviderAvailability {
 
     static func isClaudeCodeInstalled() -> Bool {
         let home = NSHomeDirectory()
-        return FileManager.default.fileExists(atPath: home + "/.claude.json")
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: claudeDesktopBundleID) != nil
+            || FileManager.default.fileExists(atPath: "/Applications/Claude.app")
+            || FileManager.default.fileExists(atPath: home + "/Applications/Claude.app")
+            || FileManager.default.fileExists(atPath: home + "/.claude.json")
             || FileManager.default.fileExists(atPath: home + "/.claude/.credentials.json")
             || ClaudeUsageClient.hasOAuthCredentials()
             || FileManager.default.fileExists(atPath: home + "/.local/bin/claude")

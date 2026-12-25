@@ -43,13 +43,16 @@ cd windows
 
 - Shows the current or last-active provider's usage, matching the compact Mac menu bar text.
 - Detects Cursor and ChatGPT/Codex foreground windows, then keeps the last supported provider selected when another app is focused.
+- Keeps one running instance. Starting it again from the Start menu brings the existing window forward.
+- Keeps the last successful usage value during temporary fetch failures and retries after 5, 15, and 30 seconds.
 - Reads Cursor auth from `%APPDATA%\Cursor\User\globalStorage\state.vscdb` and calls the same Cursor usage endpoints as the Mac client.
 - Reads Codex rate limits from the local `codex app-server` command using read-only, no-approval mode.
 - Reads Claude Code's usage statusline file. If Claude Code is installed and no custom `statusLine` is configured, the app creates a PowerShell bridge and registers it without replacing an existing statusline.
 - Right-click menu includes provider usage rows, refresh, amount currency, voice thresholds, open at login, About, feedback, update link, restart, and quit.
 - Stores display preferences and window position under `%LOCALAPPDATA%\AI Usage\settings.json`. The statusline file stores only quota values and timestamps under `%USERPROFILE%\.claude\ai-usage-rate-limits.json`.
+- Writes startup and refresh errors to `%LOCALAPPDATA%\AI Usage\logs\app.log` (rotated at 1 MB).
 
-Windows uses the system speech voices. “Check for Updates” opens the project's GitHub Releases page until a Windows updater is added. The Mac Sparkle updater is not included in this project.
+Windows uses the system speech voices. “Check for Updates” opens the Microsoft Store product page, where Store-managed installations can check for and receive updates. The Mac Sparkle updater is not included in this project.
 
 ## Context menu (Windows 11 style)
 
